@@ -49,6 +49,15 @@ export function cells(tonality: Tonality): Cell[] {
   });
 }
 
+/** The seven numerals in scale order: I…vii° counting from the major, or
+    i…VII counting from the minor sitting outside it. */
+export const numerals = (tonality: Tonality): string[] =>
+  cells(tonality).map((c) => c.numeral);
+
+/** The cell a numeral names in its own reading. */
+export const cellOf = (tonality: Tonality, numeral: string): Cell | undefined =>
+  cells(tonality).find((c) => c.numeral === numeral);
+
 /** The chord you'd call home, spelled by the key's own table. */
 export const tonicChord = (tonality: Tonality, key: string): string =>
   chordData[key].triads.chords[cells(tonality)[0].index];

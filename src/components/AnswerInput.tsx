@@ -66,8 +66,12 @@ export function useAnswerBuilder(opts: {
   disabled: boolean;
   onSubmit: (ascii: string, display: string) => void;
   onTap?: () => void;
+  /** What the seven degree keys stand for, in scale order. The default is the
+      major numerals; a minor-key question passes its own, so the third button
+      answers III rather than iii. */
+  degrees?: string[];
 }): BuilderApi {
-  const { question, use7thChords, disabled, onSubmit, onTap } = opts;
+  const { question, use7thChords, disabled, onSubmit, onTap, degrees = DEGREE_KEYS } = opts;
   const isNumeral = question?.mode === 4;
   const slots = question ? question.answer.split(' ').length : 1;
   const seventh = use7thChords;
@@ -148,10 +152,10 @@ export function useAnswerBuilder(opts: {
     (i: number) => {
       if (disabled) return;
       onTap?.();
-      const built = display7th(DEGREE_KEYS[i], use7thChords);
+      const built = display7th(degrees[i] ?? DEGREE_KEYS[i], use7thChords);
       onSubmit(built, progressionToJazz(built));
     },
-    [disabled, use7thChords, onSubmit, onTap],
+    [disabled, degrees, use7thChords, onSubmit, onTap],
   );
 
   const inProgressDisplay = active ? active + accG(acc) : null;

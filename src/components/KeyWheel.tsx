@@ -6,9 +6,13 @@ import { renderJazz } from './ChordDisplay';
 export function KeyWheel({
   selected,
   onToggle,
+  label = (k) => k,
 }: {
   selected: string[];
   onToggle: (k: string) => void;
+  /** What to print on a spoke. A minor drill names each one by its relative
+      minor — the spoke is the same place either way. */
+  label?: (key: string) => string;
 }) {
   return (
     <div className="wheel-wrap">
@@ -28,7 +32,7 @@ export function KeyWheel({
               style={{ left: `${x}%`, top: `${y}%` }}
               onClick={() => onToggle(k)}
             >
-              {renderJazz(k, `w${k}`)}
+              {renderJazz(label(k), `w${k}`)}
             </button>
           );
         })}
@@ -44,7 +48,7 @@ export function KeyWheel({
             className={`tog${selected.includes(k) ? ' on' : ''}`}
             onClick={() => onToggle(k)}
           >
-            {renderJazz(k, `e${k}`)}
+            {renderJazz(label(k), `e${k}`)}
           </button>
         ))}
       </div>

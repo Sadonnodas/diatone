@@ -15,6 +15,7 @@ import { DEGREE_KEYS } from '../lib/engine';
 import { rootPitchClass } from '../audio/harmony';
 import { answersMatch } from '../lib/normalize';
 import { COMMON_PATTERNS } from '../lib/patterns';
+import { cellOf, cells, numerals, type Tonality } from './tonality';
 
 export type Ring = 'dim' | 'major' | 'minor';
 
@@ -46,6 +47,16 @@ export const ringChord = (ring: Ring, pos: number): string =>
 /** A named degree of a named key, spelled the way that key spells it. */
 export const keyChord = (keyPos: number, degree: string): string =>
   chordData[keyAt(keyPos)].triads.chords[DEGREE_KEYS.indexOf(degree)];
+
+/**
+ * The same, for a numeral read in either tonality: the III of a minor key is
+ * the I of the major table it shares, and both are the chord printed on the
+ * spoke. Unknown numerals give '' rather than the wrong chord.
+ */
+export function degreeChord(keyPos: number, tonality: Tonality, numeral: string): string {
+  const cell = cellOf(tonality, numeral);
+  return cell ? chordData[keyAt(keyPos)].triads.chords[cell.index] : '';
+}
 
 export interface Slot {
   ring: Ring;
@@ -138,8 +149,15 @@ export type QuestionStyle = 'build' | 'pick';
 /** What the wedge drill hands you to place. */
 export type WedgePlace = 'chords' | 'numerals';
 
+/** Major, minor, or questions of each. The wedge and progression drills read
+    the same window either way; which chord is home decides what the other six
+    are called. The layout drill has its own ring toggles and ignores this. */
+export type TonalityChoice = Tonality | 'both';
+
 export interface CircleSettings {
   drill: Drill;
+  /** Wedge and progression drills: which reading the keys are in. */
+  tonality: TonalityChoice;
   /** Layout drill: which rings can be blanked. */
   rings: { major: boolean; minor: boolean };
   /** Layout drill: how many blanks at once, or every segment of the rings
@@ -175,6 +193,7 @@ export const SETTINGS_REV = 1;
 export const defaultCircleSettings: CircleSettings = {
   rev: SETTINGS_REV,
   drill: 'layout',
+  tonality: 'major',
   rings: { major: true, minor: false },
   gaps: 2,
   bare: false,
@@ -265,6 +284,8 @@ export interface WedgeSlot {
 export interface WedgeQuestion {
   key: string;
   keyPos: number;
+  /** Which reading of the spoke this is: C major, or A minor. */
+  tonality: Tonality;
   slots: WedgeSlot[];
   /** Build: tap any slot and build its chord. Pick: the slots are highlighted
       one at a time, in `order`, each with its own `options`. */
@@ -287,35 +308,45 @@ export const wedgeToken = (w: WedgeSlot, place: WedgePlace): string =>
 export const wedgeAnswerMatches = (typed: string, w: WedgeSlot, place: WedgePlace): boolean =>
   answersMatch(typed, wedgeToken(w, place));
 
+/** Which reading this question is in. 'both' deals either. */
+export const pickTonality = (s: CircleSettings, rand: () => number = Math.random): Tonality =>
+  s.tonality === 'both' ? (rand() < 0.5 ? 'major' : 'minor') : s.tonality;
+
 export function generateWedge(
   s: CircleSettings,
   rand: () => number = Math.random,
   avoidKey?: string,
 ): WedgeQuestion {
+  const tonality = pickTonality(s, rand);
   const pool = s.keys.filter((k) => ALL_KEYS.includes(k));
   if (pool.length === 0) {
-    return { key: '', keyPos: 0, slots: [], style: 'build', order: [], options: {}, error: 'Pick at least one key.' };
+    return { key: '', keyPos: 0, tonality, slots: [], style: 'build', order: [], options: {}, error: 'Pick at least one key.' };
   }
   const fresh = pool.length > 1 ? pool.filter((k) => k !== avoidKey) : pool;
   const key = fresh[Math.floor(rand() * fresh.length)];
   const keyPos = ALL_KEYS.indexOf(key);
 
-  const slots: WedgeSlot[] = WEDGE.map((w) => ({
-    degree: w.degree,
-    slot: { ring: w.ring, pos: wrap(keyPos + w.offset) },
-    chord: keyChord(keyPos, w.degree),
-    offset: w.offset,
+  // The same seven cells either way round — only the counting start moves, so
+  // a minor question is the major window renumbered from its sixth.
+  const slots: WedgeSlot[] = cells(tonality).map((c) => ({
+    degree: c.numeral,
+    slot: { ring: c.ring, pos: wrap(keyPos + c.offset) },
+    chord: chordData[key].triads.chords[c.index],
+    offset: c.offset,
   }));
 
   const style = questionStyle(s, rand);
-  if (style === 'build') return { key, keyPos, slots, style, order: [], options: {} };
+  if (style === 'build') return { key, keyPos, tonality, slots, style, order: [], options: {} };
   return {
     key,
     keyPos,
+    tonality,
     slots,
     style,
     order: shuffle(slots.map((w) => w.degree), rand),
-    options: Object.fromEntries(slots.map((w) => [w.degree, pickOptions(w, keyPos, rand)])),
+    options: Object.fromEntries(
+      slots.map((w) => [w.degree, pickOptions(w, keyPos, rand, tonality)]),
+    ),
   };
 }
 
@@ -375,7 +406,12 @@ const ODD_ROOT_DECOY: Record<string, string> = { 'E#': 'B#', 'B#': 'E#', Cb: 'Fb
  *  - this key's other chords of the same quality
  *  - this slot two keys away, then anything else
  */
-export function pickOptions(w: WedgeSlot, keyPos: number, rand: () => number = Math.random): string[] {
+export function pickOptions(
+  w: WedgeSlot,
+  keyPos: number,
+  rand: () => number = Math.random,
+  tonality: Tonality = 'major',
+): string[] {
   const correct = w.chord;
   const { root, quality } = splitChord(correct);
   const spell = keySpeller(keyPos);
@@ -391,14 +427,16 @@ export function pickOptions(w: WedgeSlot, keyPos: number, rand: () => number = M
   const decoy = ODD_ROOT_DECOY[root];
   if (decoy) add(rootPitchClass(decoy), decoy);
 
-  for (const off of shuffle([-1, 1], rand)) add(pcOf(keyChord(wrap(keyPos + off), w.degree)));
+  const atSpoke = (pos: number, numeral: string) => degreeChord(pos, tonality, numeral);
 
-  const sameQuality = DEGREE_KEYS.filter(
-    (d) => d !== w.degree && splitChord(keyChord(keyPos, d)).quality === quality,
+  for (const off of shuffle([-1, 1], rand)) add(pcOf(atSpoke(wrap(keyPos + off), w.degree)));
+
+  const sameQuality = numerals(tonality).filter(
+    (d) => d !== w.degree && splitChord(atSpoke(keyPos, d)).quality === quality,
   );
-  for (const d of shuffle(sameQuality, rand)) add(pcOf(keyChord(keyPos, d)));
+  for (const d of shuffle(sameQuality, rand)) add(pcOf(atSpoke(keyPos, d)));
 
-  for (const off of shuffle([-2, 2], rand)) add(pcOf(keyChord(wrap(keyPos + off), w.degree)));
+  for (const off of shuffle([-2, 2], rand)) add(pcOf(atSpoke(wrap(keyPos + off), w.degree)));
   for (const pc of shuffle([...Array(12).keys()], rand)) add(pc);
 
   return shuffle([correct, ...out], rand);
@@ -461,9 +499,44 @@ export const KNOWN_PROGRESSIONS: string[][] = [
   ['iii', 'vi', 'ii'],
 ];
 
+/**
+ * The same for a minor key. The wheel draws the natural minor, so there is no
+ * major V here: the dominant is the minor v, and the chords that do the
+ * pulling are the VII and the VI above it. These are the shapes that get
+ * played with those.
+ */
+export const MINOR_PROGRESSIONS: string[][] = [
+  ['i', 'iv', 'v'],
+  ['i', 'v', 'iv'],
+  ['iv', 'v', 'i'],
+  ['i', 'VI', 'VII'],
+  ['i', 'VII', 'VI'],
+  ['VI', 'VII', 'i'],
+  ['i', 'iv', 'VII'],
+  ['i', 'VII', 'iv'],
+  ['i', 'III', 'VII'],
+  ['i', 'ii°', 'v'],
+  ['ii°', 'v', 'i'], // the minor ii–V–i, half-diminished on top
+  ['i', 'VI', 'III', 'VII'], // the minor axis
+  ['i', 'III', 'VII', 'VI'],
+  ['i', 'VII', 'VI', 'v'],
+  ['i', 'iv', 'v', 'VII'],
+  ['i', 'iv', 'VI', 'v'],
+  ['i', 'iv', 'III', 'VII'],
+  ['i', 'VI', 'iv', 'v'],
+  ['i', 'v', 'VI', 'III'],
+  ['iv', 'VII', 'III', 'VI'], // the walk round the circle
+  ['i', 'ii°', 'v', 'VII'],
+  ['III', 'VII', 'i', 'v'],
+  ['i', 'III', 'iv', 'VI'],
+  ['VI', 'iv', 'i', 'v'],
+];
+
 export interface ProgressionQuestion {
   key: string;
   keyPos: number;
+  /** Which reading its numerals are in. */
+  tonality: Tonality;
   /** The whole wedge, to tap on. */
   slots: WedgeSlot[];
   /** The progression, as degrees — the same one may appear more than once. */
@@ -476,6 +549,11 @@ const allDistinct = (degrees: string[]) => new Set(degrees).size === degrees.len
 
 /** The known progressions that don't repeat a chord (I–IV–V–IV is out). */
 export const DISTINCT_PROGRESSIONS = KNOWN_PROGRESSIONS.filter(allDistinct);
+export const DISTINCT_MINOR_PROGRESSIONS = MINOR_PROGRESSIONS.filter(allDistinct);
+
+/** The ones worth knowing by shape, in the reading being asked. */
+export const knownProgressions = (tonality: Tonality): string[][] =>
+  tonality === 'minor' ? DISTINCT_MINOR_PROGRESSIONS : DISTINCT_PROGRESSIONS;
 
 /** How a progression is compared for "have I had this recently". */
 export const progressionSig = (degrees: string[]) => degrees.join(' ');
@@ -498,23 +576,32 @@ export function generateProgression(
   recent: string[] = [],
 ): ProgressionQuestion {
   const base = generateWedge({ ...s, style: 'build' }, rand, avoidKey);
-  if (base.error) return { key: '', keyPos: 0, slots: [], degrees: [], error: base.error };
+  if (base.error) {
+    return { key: '', keyPos: 0, tonality: base.tonality, slots: [], degrees: [], error: base.error };
+  }
 
+  const known = knownProgressions(base.tonality);
   const seen = new Set(recent);
   let degrees: string[] | undefined;
   if (rand() < KNOWN_SHARE) {
-    const fresh = DISTINCT_PROGRESSIONS.filter((p) => !seen.has(progressionSig(p)));
-    const pool = fresh.length ? fresh : DISTINCT_PROGRESSIONS;
+    const fresh = known.filter((p) => !seen.has(progressionSig(p)));
+    const pool = fresh.length ? fresh : known;
     degrees = pool[Math.floor(rand() * pool.length)];
   } else {
     // 1,050 possibilities, so a couple of retries all but guarantees a new one.
     for (let i = 0; i < 20; i++) {
       const length = rand() < 0.5 ? 3 : 4;
-      const candidate = shuffle([...DEGREE_KEYS], rand).slice(0, length);
+      const candidate = shuffle(numerals(base.tonality), rand).slice(0, length);
       degrees = candidate;
       if (!seen.has(progressionSig(candidate))) break;
     }
   }
-  return { key: base.key, keyPos: base.keyPos, slots: base.slots, degrees: [...degrees!] };
+  return {
+    key: base.key,
+    keyPos: base.keyPos,
+    tonality: base.tonality,
+    slots: base.slots,
+    degrees: [...degrees!],
+  };
 }
 

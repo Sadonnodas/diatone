@@ -8,6 +8,7 @@ import { Keypad, useAnswerBuilder } from '../components/AnswerInput';
 import { CircleSettingsSheet } from './CircleSettings';
 import { CircleOptions, circleReady } from './CircleOptions';
 import { InfoModal } from '../components/InfoModal';
+import { numerals, tonicChord } from './tonality';
 import { renderJazz } from '../components/ChordDisplay';
 import { ThemeIconButton } from '../components/ThemeSwitch';
 import {
@@ -91,6 +92,11 @@ type HistoryEntry =
 /** What each wedge slot prints before it's answered: the numeral guide when
     you're building chords (if it's on), the chord when you're giving
     numerals. */
+/** What to call the key on screen: B♭, or Gm when the question reads the
+    same spoke from its relative minor. */
+const keyName = (q: { key: string; tonality: WedgeQuestion['tonality'] }): string =>
+  q.key ? prettyChord(tonicChord(q.tonality, q.key)) : '';
+
 function hintsFor(slots: WedgeSlot[], place: WedgePlace, guide: boolean): Record<string, string> {
   const out: Record<string, string> = {};
   for (const w of slots) {
@@ -321,6 +327,7 @@ export default function CircleGame({
         !!wedge &&
         !wedge.error &&
         settings.keys.includes(wedge.key) &&
+        (settings.tonality === 'both' || wedge.tonality === settings.tonality) &&
         questionPlace.current === settings.place &&
         (settings.style === 'mix' || settings.place === 'numerals' || wedge.style === settings.style)
       );
@@ -646,6 +653,8 @@ export default function CircleGame({
     disabled: isProg ? !progNeedsChord : !pickedWedgeSlot || wedgeDone,
     onSubmit: (ascii) => (isProg ? answerProgChord(ascii) : answerWedge(ascii)),
     onTap: () => haptic(TAP),
+    // In a minor key the seven degree keys stand for i ii° III iv v VI VII.
+    degrees: numerals((isProg ? prog?.tonality : wedge?.tonality) ?? 'major'),
   });
 
   // ── Review ────────────────────────────────────────────────────────────────
@@ -740,7 +749,7 @@ export default function CircleGame({
             <>
               <div className="ctx">
                 <span className="lead">in the key of</span>
-                <span className="k">{renderJazz(entry.prog.key, 'rpk')}</span>
+                <span className="k">{renderJazz(keyName(entry.prog), 'rpk')}</span>
               </div>
               <div className="review-prog">
                 {entry.cells.map((c, i) => (
@@ -781,7 +790,7 @@ export default function CircleGame({
             <>
               <div className="ctx">
                 <span className="lead">in the key of</span>
-                <span className="k">{renderJazz(entry.wedge.key, 'rk')}</span>
+                <span className="k">{renderJazz(keyName(entry.wedge), 'rk')}</span>
               </div>
               <div className="wedge-status">
                 <ReviewSummary
@@ -839,7 +848,7 @@ export default function CircleGame({
           <>
             <div className="ctx reveal" style={{ animationDelay: '.04s' }}>
               <span className="lead">in the key of</span>
-              <span className="k">{renderJazz(prog.key, 'pk')}</span>
+              <span className="k">{renderJazz(keyName(prog), 'pk')}</span>
             </div>
 
             <div className="wedge-status" aria-live="polite">
@@ -897,7 +906,7 @@ export default function CircleGame({
           <>
             <div className="ctx reveal" style={{ animationDelay: '.04s' }}>
               <span className="lead">in the key of</span>
-              <span className="k">{renderJazz(wedge.key, 'wk')}</span>
+              <span className="k">{renderJazz(keyName(wedge), 'wk')}</span>
             </div>
 
             <div className="wedge-status" aria-live="polite">
@@ -1044,6 +1053,13 @@ export default function CircleGame({
               <b>V</b> one step clockwise, the minors directly outside. The wedge drill turns
               that shape to the top every time, so what you learn is the shape rather than twelve
               separate pictures.
+            </p>
+            <p>
+              <b>Tonality</b> decides which chord of a key is home. Major counts from the spoke —
+              I ii iii IV V vi vii°. Minor counts from the relative minor outside it, so the same
+              seven chords read i ii° III iv v VI VII, and the wedge you're filling in is exactly
+              the same shape. The wheel draws the natural minor, so its v is minor; the major V7
+              of so many minor tunes is borrowed and sits off the wheel.
             </p>
             <p>
               Layout settings decide how much of the wheel you're given.{' '}

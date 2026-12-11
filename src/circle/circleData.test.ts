@@ -3,6 +3,7 @@ import {
   POSITIONS,
   RING_ORDER,
   defaultCircleSettings,
+  degreeChord,
   gapCount,
   generateLayout,
   generateWedge,
@@ -14,6 +15,8 @@ import {
   chooseDrill,
   generateProgression,
   KNOWN_PROGRESSIONS,
+  MINOR_PROGRESSIONS,
+  pickTonality,
   DISTINCT_PROGRESSIONS,
   progressionSig,
   RECENT_PROGRESSIONS,
@@ -31,6 +34,7 @@ import {
 import { ALL_KEYS, chordData } from '../lib/chordData';
 import { rootPitchClass } from '../audio/harmony';
 import { DEGREE_KEYS } from '../lib/engine';
+import { cells, numerals } from './tonality';
 
 const settings = (over: Partial<CircleSettings> = {}): CircleSettings => ({
   ...defaultCircleSettings,
@@ -470,5 +474,91 @@ describe('generateProgression', () => {
     const q = generateProgression(settings({ drill: 'progression', keys: ['F'] }), seeded(1));
     const chord = (d: string) => q.slots.find((w) => w.degree === d)!.chord;
     expect(['iii', 'V', 'I'].map(chord)).toEqual(['Am', 'C', 'F']);
+  });
+});
+
+describe('the same drills in a minor key', () => {
+  const minor = (over: Partial<CircleSettings> = {}) =>
+    settings({ drill: 'wedge', tonality: 'minor', style: 'build', ...over });
+
+  it('deals the reading the settings ask for', () => {
+    expect(generateWedge(minor(), seeded(1)).tonality).toBe('minor');
+    expect(generateWedge(settings({ tonality: 'major' }), seeded(1)).tonality).toBe('major');
+    // 'both' deals each of them; over a run of seeds, neither is missing.
+    const dealt = new Set(
+      Array.from({ length: 24 }, (_, i) => pickTonality(settings({ tonality: 'both' }), seeded(i + 1))),
+    );
+    expect(dealt).toEqual(new Set(['major', 'minor']));
+  });
+
+  it('is the same wedge, counted from the sixth', () => {
+    for (const key of ALL_KEYS) {
+      const maj = generateWedge(settings({ drill: 'wedge', keys: [key], style: 'build' }), seeded(3));
+      const min = generateWedge(minor({ keys: [key] }), seeded(3));
+      // Same seven segments of the wheel — only the names and the order move.
+      const places = (q: typeof maj) => new Set(q.slots.map((w) => slotKey(w.slot)));
+      expect(places(min)).toEqual(places(maj));
+      expect(min.slots.map((w) => w.degree)).toEqual(['i', 'ii°', 'III', 'iv', 'v', 'VI', 'VII']);
+      // Home is the minor outside the spoke; in major it was the spoke itself.
+      expect(min.slots[0].slot).toEqual({ ring: 'minor', pos: min.keyPos });
+      expect(maj.slots[0].slot).toEqual({ ring: 'major', pos: maj.keyPos });
+    }
+  });
+
+  it('spells each slot out of the key’s own table', () => {
+    for (const key of ALL_KEYS) {
+      const q = generateWedge(minor({ keys: [key] }), seeded(4));
+      const table = chordData[key].triads.chords;
+      for (const w of q.slots) {
+        const cell = cells('minor').find((c) => c.numeral === w.degree)!;
+        expect(w.chord, `${key} ${w.degree}`).toBe(table[cell.index]);
+        expect(degreeChord(q.keyPos, 'minor', w.degree)).toBe(w.chord);
+      }
+      // A minor key's i, iv and v are all minor; its III, VI and VII major.
+      const chordOf = (d: string) => q.slots.find((w) => w.degree === d)!.chord;
+      for (const d of ['i', 'iv', 'v']) expect(chordOf(d).endsWith('m')).toBe(true);
+      for (const d of ['III', 'VI', 'VII']) expect(/^[A-G][#b]?$/.test(chordOf(d))).toBe(true);
+      expect(chordOf('ii°').endsWith('dim')).toBe(true);
+    }
+    // The one everyone knows.
+    const am = generateWedge(minor({ keys: ['C'] }), seeded(5));
+    expect(am.slots.map((w) => w.chord)).toEqual(['Am', 'Bdim', 'C', 'Dm', 'Em', 'F', 'G']);
+  });
+
+  it('offers plausible options in minor too', () => {
+    for (const key of ALL_KEYS) {
+      const q = generateWedge(minor({ keys: [key] }), seeded(6));
+      for (const w of q.slots) {
+        const opts = pickOptions(w, q.keyPos, seeded(9), 'minor');
+        expect(opts, `${key} ${w.degree}`).toHaveLength(PICK_OPTIONS);
+        expect(new Set(opts).size).toBe(PICK_OPTIONS);
+        expect(opts.filter((o) => wedgeAnswerMatches(o, w, 'chords'))).toEqual([w.chord]);
+        // Every option wears the slot's own quality, so the ring can't rule
+        // any of them out — the same rule the major options follow.
+        const quality = (c: string) => c.replace(/^[A-G][#b]?/, '');
+        expect(new Set(opts.map(quality))).toEqual(new Set([quality(w.chord)]));
+      }
+    }
+  });
+
+  it('asks minor progressions in minor numerals', () => {
+    const minorNumerals = new Set(numerals('minor'));
+    for (let i = 1; i <= 40; i++) {
+      const q = generateProgression(settings({ drill: 'progression', tonality: 'minor' }), seeded(i));
+      expect(q.tonality).toBe('minor');
+      expect(q.degrees.length).toBeGreaterThanOrEqual(3);
+      for (const d of q.degrees) expect(minorNumerals.has(d), d).toBe(true);
+      // Every numeral asked for is a slot on the board in front of you.
+      for (const d of q.degrees) expect(q.slots.some((w) => w.degree === d)).toBe(true);
+    }
+  });
+
+  it('keeps its known progressions in the right reading', () => {
+    const majorNumerals = new Set(DEGREE_KEYS);
+    const minorNumerals = new Set(numerals('minor'));
+    for (const p of KNOWN_PROGRESSIONS) for (const d of p) expect(majorNumerals.has(d), d).toBe(true);
+    for (const p of MINOR_PROGRESSIONS) for (const d of p) expect(minorNumerals.has(d), d).toBe(true);
+    // The wheel draws the natural minor: no major V is on it to ask for.
+    for (const p of MINOR_PROGRESSIONS) expect(p).not.toContain('V');
   });
 });
