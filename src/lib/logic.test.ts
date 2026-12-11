@@ -2,8 +2,21 @@ import { describe, it, expect } from 'vitest';
 import { normalize, answersMatch } from './normalize';
 import { chordToJazz, progressionToJazz, display7th, neutralizeNumeral } from './jazz';
 import {
+  asSelection,
+  choiceCount,
+  choices,
+  hasChoice,
+  selectionOf,
+  toggleChoice,
+  type KeySelection,
+} from './keySelection';
+import { COMMON_PATTERNS } from './patterns';
+import { transposeStranded } from './modes';
+import type { Tonality } from './tonality';
+import {
   buildQuestionFromSeed,
   isSeedValid,
+  pickSeed,
   pickFreshSeed,
   questionSig,
   type Settings,
@@ -11,8 +24,19 @@ import {
   DEGREE_KEYS,
 } from './engine';
 
-const baseSettings = (over: Partial<Settings> = {}): Settings => ({
-  selectedKeys: ['C', 'G', 'F'],
+/** Tests name keys the short way — `selectedKeys: ['F']` — and this turns
+    that into the two-ring selection the settings actually hold. */
+type Over = Partial<Omit<Settings, 'selectedKeys'>> & {
+  selectedKeys?: string[] | KeySelection;
+  tonality?: Tonality;
+};
+
+const baseSettings = (over: Over = {}): Settings => {
+  const { selectedKeys, tonality = 'major', ...rest } = over;
+  return {
+  selectedKeys: Array.isArray(selectedKeys)
+    ? selectionOf(selectedKeys, tonality)
+    : (selectedKeys ?? selectionOf(['C', 'G', 'F'], tonality)),
   selectedModes: [1, 4],
   use7thChords: false,
   generationMethod: 'weighted',
@@ -21,8 +45,9 @@ const baseSettings = (over: Partial<Settings> = {}): Settings => ({
   autoAdvance: true,
   hideQuality: false,
   playback: true,
-  ...over,
-});
+  ...rest,
+  };
+};
 
 describe('normalize (§13)', () => {
   it('treats jazz and standard minor 7 the same', () => {
@@ -100,28 +125,28 @@ describe('jazz transforms (§11/§12)', () => {
 
 describe('buildQuestionFromSeed (§10)', () => {
   it('mode 1 triad: V in F builds answer C', () => {
-    const seed: Seed = { key: 'F', mode: 1, degreeIndex: 4 };
+    const seed: Seed = { key: 'F', tonality: 'major', mode: 1, degreeIndex: 4 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['F'] }));
     expect(q.answer).toBe('C');
     expect(answersMatch('C', q.answer)).toBe(true);
     expect(answersMatch('C7', q.answer)).toBe(false);
   });
   it('mode 1 7-chord: V7 in F builds answer C7', () => {
-    const seed: Seed = { key: 'F', mode: 1, degreeIndex: 4 };
+    const seed: Seed = { key: 'F', tonality: 'major', mode: 1, degreeIndex: 4 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['F'], use7thChords: true }));
     expect(q.answer).toBe('C7');
     expect(answersMatch('C7', q.answer)).toBe(true);
     expect(answersMatch('C', q.answer)).toBe(false);
   });
   it('mode 1 triad: vii in C shows vii° and answer Bdim', () => {
-    const seed: Seed = { key: 'C', mode: 1, degreeIndex: 6 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 1, degreeIndex: 6 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['C'] }));
     expect(q.prompt.content).toBe('vii°');
     expect(answersMatch('Bdim', q.answer)).toBe(true);
     expect(answersMatch('B°', q.answer)).toBe(true);
   });
   it('mode 1 7-chord: viiø7 in C, answer accepts half-dim forms, rejects dim', () => {
-    const seed: Seed = { key: 'C', mode: 1, degreeIndex: 6 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 1, degreeIndex: 6 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['C'], use7thChords: true }));
     expect(q.prompt.content).toBe('viiø7');
     ['Bm7b5', 'B-7b5', 'Bm7(b5)', 'B-7(b5)', 'Bø7'].forEach((a) =>
@@ -130,7 +155,7 @@ describe('buildQuestionFromSeed (§10)', () => {
     ['Bdim', 'B°', 'Bdim7'].forEach((a) => expect(answersMatch(a, q.answer)).toBe(false));
   });
   it('mode 4: Cmaj7 shown (key C, 7-chord) accepts Imaj7 variants, rejects I/I7', () => {
-    const seed: Seed = { key: 'C', mode: 4, degreeIndex: 0 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 4, degreeIndex: 0 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['C'], use7thChords: true }));
     expect(q.prompt.content).toBe('C△7');
     expect(q.answer).toBe('I△7');
@@ -138,7 +163,7 @@ describe('buildQuestionFromSeed (§10)', () => {
     ['I', 'I7'].forEach((a) => expect(answersMatch(a, q.answer)).toBe(false));
   });
   it('mode 4: F#m7b5 shown (key G, 7-chord) accepts half-dim numerals, rejects vii°/vii/vii7', () => {
-    const seed: Seed = { key: 'G', mode: 4, degreeIndex: 6 };
+    const seed: Seed = { key: 'G', tonality: 'major', mode: 4, degreeIndex: 6 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['G'], use7thChords: true }));
     expect(q.prompt.content).toBe('F#ø7');
     ['viiø7', 'viim7b5', 'vii-7b5', 'vii7b5', 'viim7(b5)'].forEach((a) =>
@@ -147,7 +172,7 @@ describe('buildQuestionFromSeed (§10)', () => {
     ['vii°', 'vii', 'vii7'].forEach((a) => expect(answersMatch(a, q.answer)).toBe(false));
   });
   it('mode 2 progression: I V vi IV in G → G D Em C', () => {
-    const seed: Seed = { key: 'G', mode: 2, degreeIndex: 0, basePattern: ['I', 'V', 'vi', 'IV'] };
+    const seed: Seed = { key: 'G', tonality: 'major', mode: 2, degreeIndex: 0, basePattern: ['I', 'V', 'vi', 'IV'] };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedModes: [2] }));
     expect(q.answer).toBe('G D E- C');
     expect(answersMatch('G D Em C', q.answer)).toBe(true);
@@ -155,6 +180,7 @@ describe('buildQuestionFromSeed (§10)', () => {
   it('mode 3 transpose C→G of I vi ii V → G Em Am D', () => {
     const seed: Seed = {
       key: 'C',
+      tonality: 'major',
       mode: 3,
       degreeIndex: 0,
       basePattern: ['I', 'vi', 'ii', 'V'],
@@ -165,7 +191,7 @@ describe('buildQuestionFromSeed (§10)', () => {
     expect(q.answer).toBe('G E- A- D');
   });
   it('hideQuality mode 1 neutralizes numeral and sets chordType', () => {
-    const seed: Seed = { key: 'C', mode: 1, degreeIndex: 6 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 1, degreeIndex: 6 };
     const q = buildQuestionFromSeed(seed, baseSettings({ selectedKeys: ['C'], hideQuality: true }));
     expect(q.prompt.content).toBe('VII');
     expect(q.prompt.chordType).toBe('triad');
@@ -175,25 +201,25 @@ describe('buildQuestionFromSeed (§10)', () => {
 
 describe('isSeedValid (§10)', () => {
   it('invalid when key removed', () => {
-    const seed: Seed = { key: 'D', mode: 1, degreeIndex: 0 };
+    const seed: Seed = { key: 'D', tonality: 'major', mode: 1, degreeIndex: 0 };
     expect(isSeedValid(seed, baseSettings())).toBe(false);
   });
   it('invalid when mode removed', () => {
-    const seed: Seed = { key: 'C', mode: 2, degreeIndex: 0 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 2, degreeIndex: 0 };
     expect(isSeedValid(seed, baseSettings())).toBe(false);
   });
   it('invalid when degree disabled', () => {
-    const seed: Seed = { key: 'C', mode: 1, degreeIndex: 6 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 1, degreeIndex: 6 };
     const settings = baseSettings();
     settings.degreeToggles['vii°'] = false;
     expect(isSeedValid(seed, settings)).toBe(false);
   });
   it('mode 3 invalid when keyTo removed', () => {
-    const seed: Seed = { key: 'C', mode: 3, degreeIndex: 0, keyTo: 'D' };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 3, degreeIndex: 0, keyTo: 'D' };
     expect(isSeedValid(seed, baseSettings({ selectedModes: [1, 3] }))).toBe(false);
   });
   it('valid seed passes', () => {
-    const seed: Seed = { key: 'C', mode: 1, degreeIndex: 0 };
+    const seed: Seed = { key: 'C', tonality: 'major', mode: 1, degreeIndex: 0 };
     expect(isSeedValid(seed, baseSettings())).toBe(true);
   });
 });
@@ -220,5 +246,116 @@ describe('no immediate repeats (pickFreshSeed)', () => {
 describe('DEGREE_KEYS order is load-bearing', () => {
   it('matches the chordData numeral order', () => {
     expect(DEGREE_KEYS).toEqual(['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°']);
+  });
+});
+
+describe('the same drills in a minor key', () => {
+  // A minor is C's table counted from its sixth: the seed still names the
+  // table (C), and the reading decides what everything is called.
+  const Am = (over: Over = {}) => baseSettings({ selectedKeys: ['C'], tonality: 'minor', ...over });
+
+  it('mode 1: names the key Am and asks for its own numerals', () => {
+    const seed: Seed = { key: 'C', tonality: 'minor', mode: 1, degreeIndex: 1 };
+    const q = buildQuestionFromSeed(seed, Am());
+    expect(q.prompt.keys).toEqual(['Am']);
+    expect(q.prompt.content).toBe('iv'); // the table's ii, counted from the sixth
+    expect(answersMatch('Dm', q.answer)).toBe(true);
+  });
+
+  it('mode 1: the VII is a dominant seventh, not a maj7', () => {
+    const seed: Seed = { key: 'C', tonality: 'minor', mode: 1, degreeIndex: 4 };
+    const q = buildQuestionFromSeed(seed, Am({ use7thChords: true }));
+    expect(q.prompt.content).toBe('VII7');
+    expect(q.answer).toBe('G7');
+  });
+
+  it('mode 4: a chord of the key comes back as its minor numeral', () => {
+    const seed: Seed = { key: 'C', tonality: 'minor', mode: 4, degreeIndex: 0 };
+    const q = buildQuestionFromSeed(seed, Am());
+    expect(q.prompt.content).toBe('C'); // the III of A minor
+    expect(q.answer).toBe('III');
+    expect(answersMatch('III', q.answer)).toBe(true);
+  });
+
+  it('mode 2: a minor progression resolves against the same table', () => {
+    const seed: Seed = {
+      key: 'C',
+      tonality: 'minor',
+      mode: 2,
+      degreeIndex: 0,
+      basePattern: ['i', 'VI', 'VII'],
+    };
+    const q = buildQuestionFromSeed(seed, Am());
+    expect(q.prompt.content).toBe('i VI VII');
+    expect(q.answer).toBe('A- F G');
+  });
+
+  it('deals minor patterns in minor and major patterns in major', () => {
+    const minorSeeds = Array.from({ length: 30 }, () =>
+      pickSeed(Am({ selectedModes: [2] })),
+    );
+    for (const seed of minorSeeds) {
+      expect(seed!.tonality).toBe('minor');
+      expect(COMMON_PATTERNS.minor).toContainEqual(seed!.basePattern);
+    }
+    const majorSeed = pickSeed(baseSettings({ selectedKeys: ['C'], selectedModes: [2] }))!;
+    expect(COMMON_PATTERNS.major).toContainEqual(majorSeed.basePattern);
+  });
+
+  it('transposes only between keys of the same reading', () => {
+    const settings = baseSettings({
+      selectedKeys: { major: ['C'], minor: ['C', 'G'] },
+      selectedModes: [3],
+    });
+    for (let i = 0; i < 30; i++) {
+      const seed = pickSeed(settings)!;
+      expect(seed.tonality).toBe('minor');
+      expect(['C', 'G']).toContain(seed.keyTo);
+      expect(seed.keyTo).not.toBe(seed.key);
+    }
+    const q = buildQuestionFromSeed(
+      { key: 'C', tonality: 'minor', mode: 3, degreeIndex: 0, basePattern: ['i', 'VII'], keyTo: 'G' },
+      settings,
+    );
+    expect(q.prompt.keys).toEqual(['Am', 'Em']); // not C → G
+    expect(q.prompt.content).toBe('A- G');
+    expect(q.answer).toBe('E- D');
+  });
+
+  it('strands transpose when no reading has two keys of its own', () => {
+    expect(transposeStranded([3], { major: ['C'], minor: ['G'] })).toBe(true);
+    expect(transposeStranded([3], { major: ['C', 'G'], minor: [] })).toBe(false);
+    expect(transposeStranded([3], { major: [], minor: ['C', 'G'] })).toBe(false);
+  });
+
+  it('a seed is invalid once its own reading is deselected', () => {
+    const seed: Seed = { key: 'C', tonality: 'minor', mode: 1, degreeIndex: 0 };
+    expect(isSeedValid(seed, Am())).toBe(true);
+    expect(isSeedValid(seed, baseSettings({ selectedKeys: ['C'] }))).toBe(false);
+  });
+});
+
+describe('key selection (two rings)', () => {
+  it('reads a saved flat list through the switch it was saved with', () => {
+    const fallback = selectionOf(['C'], 'major');
+    expect(asSelection(['C', 'G'], fallback)).toEqual({ major: ['C', 'G'], minor: [] });
+    expect(asSelection(['C', 'G'], fallback, 'minor')).toEqual({ major: [], minor: ['C', 'G'] });
+    expect(asSelection(['C'], fallback, 'both')).toEqual({ major: ['C'], minor: ['C'] });
+    expect(asSelection({ major: [], minor: ['F'] }, fallback)).toEqual({ major: [], minor: ['F'] });
+  });
+
+  it('falls back rather than leaving a drill with nothing to deal', () => {
+    const fallback = selectionOf(['C'], 'major');
+    expect(asSelection([], fallback)).toEqual(fallback);
+    expect(asSelection(undefined, fallback)).toEqual(fallback);
+    expect(asSelection({ major: [], minor: [] }, fallback)).toEqual(fallback);
+  });
+
+  it('counts a spoke picked in both rings as two choices', () => {
+    const both = toggleChoice(selectionOf(['C'], 'major'), 'C', 'minor');
+    expect(choiceCount(both)).toBe(2);
+    expect(choices(both).map((c) => c.tonality)).toEqual(['major', 'minor']);
+    expect(hasChoice(both, 'C', 'minor')).toBe(true);
+    expect(hasChoice(toggleChoice(both, 'C', 'minor'), 'C', 'minor')).toBe(false);
   });
 });

@@ -803,27 +803,40 @@ button {
   align-items: center;
   gap: 12px;
 }
+/* Two rings of twelve inside one square: the majors at 27% of the box, the
+   relative minors at 44.5%, which is as far out as a button fits. The box is
+   sized so the Numerals setup still fits a 390×844 phone without scrolling. The minor
+   buttons are smaller — same spoke, second reading — which is also what keeps
+   the two rings apart on a narrow phone. The sizes are the most a ring of
+   twelve takes without touching, selected (and so 10% larger) or not. */
 .wheel {
   position: relative;
-  width: var(--kw-size, 256px);
-  height: var(--kw-size, 256px);
+  /* Measured against the viewport, not the parent: every wrapper this sits
+     in is a centred flex item that shrink-wraps its content, which would hand
+     a percentage the width of the enharmonic row underneath. */
+  width: var(--kw-size, min(262px, 100vw - 48px));
+  aspect-ratio: 1;
 }
 .wheel .kbtn {
   position: absolute;
-  width: 46px;
-  height: 46px;
-  margin: -23px 0 0 -23px;
+  width: var(--kb, 33px);
+  height: var(--kb, 33px);
+  margin: calc(var(--kb, 33px) / -2) 0 0 calc(var(--kb, 33px) / -2);
   border-radius: 50%;
   border: 1px solid var(--line-strong);
   background: var(--surface-1);
   color: var(--text-3);
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all 0.13s ease;
+}
+.wheel .kbtn-minor {
+  --kb: 28px;
+  font-size: 11px;
 }
 .wheel .kbtn:active {
   transform: scale(0.92);
@@ -2555,15 +2568,18 @@ html.short-screen .setup-title {
   font-size: clamp(25px, 7.5vw, 30px);
 }
 html.short-screen .wheel {
-  --kw-size: 180px;
+  --kw-size: min(210px, 100vw - 48px);
 }
-/* Twelve keys round a smaller circle: their centres are ~39px apart, so the
-   buttons shrink with it or they'd touch (and a selected one grows by 10%). */
+/* Twenty-four keys round a smaller circle: their centres are ~31px apart on
+   the inner ring, so the buttons shrink with it or they'd touch (and a
+   selected one grows by 10%). */
 html.short-screen .wheel .kbtn {
-  width: 32px;
-  height: 32px;
-  margin: -16px 0 0 -16px;
-  font-size: 13px;
+  --kb: 25px;
+  font-size: 11px;
+}
+html.short-screen .wheel .kbtn-minor {
+  --kb: 21px;
+  font-size: 9px;
 }
 html.short-screen .wheel-center {
   font-size: 10px;

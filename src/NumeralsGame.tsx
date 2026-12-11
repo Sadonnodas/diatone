@@ -20,8 +20,9 @@ import { armUnlock, releaseAudio, stopAll } from './audio/engine';
 import { useInstrument } from './audio/instrument';
 import { playChord, playProgression, prefetchChords } from './audio/phrases';
 import { chordToMidi, progressionToMidi, tonicTriad } from './audio/harmony';
-import { numeralDegreeIndex } from './lib/jazz';
 import { chordData } from './lib/chordData';
+import { numerals, tableIndexOf, tonicChord, type Tonality } from './lib/tonality';
+import { asSelection, choiceCount, toggleChoice, type KeySelection } from './lib/keySelection';
 import { ThemeIconButton } from './components/ThemeSwitch';
 
 const STORAGE_KEY = 'diatone.settings.v1';
@@ -31,7 +32,14 @@ function loadInitialState(): TrainerState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const settings: Settings = { ...initialSettings, ...JSON.parse(raw) };
+      const saved = JSON.parse(raw) as Partial<Settings>;
+      // Keys were a flat list before the picker grew its second ring; read an
+      // old one back as that many majors rather than dropping the selection.
+      const settings: Settings = {
+        ...initialSettings,
+        ...saved,
+        selectedKeys: asSelection(saved.selectedKeys, initialSettings.selectedKeys),
+      };
       return { ...initialState, settings, seed: pickSeed(settings) };
     }
   } catch {
@@ -74,7 +82,7 @@ export default function NumeralsGame({
   // this drill's effects.
   const mixedRef = useRef(mixed);
   mixedRef.current = mixed;
-  const [setupKeys, setSetupKeys] = useState<string[]>(state.settings.selectedKeys);
+  const [setupKeys, setSetupKeys] = useState<KeySelection>(state.settings.selectedKeys);
   const [setupModes, setSetupModes] = useState<number[]>(state.settings.selectedModes);
   const advanceTimer = useRef<number | null>(null);
   // Bumped whenever playback starts. A phrase you tapped past mustn't advance
@@ -108,14 +116,16 @@ export default function NumeralsGame({
   // collapse the pause after a correct answer to nothing.
   const use7ths = state.settings.use7thChords;
   const soundable = useCallback(
-    (text: string, key: string): number[][] | null => {
+    (text: string, key: string, tonality: Tonality): number[][] | null => {
       const direct = progressionToMidi(text);
       if (direct) return direct;
       const form = chordData[key]?.[use7ths ? 'sevenths' : 'triads'];
       if (!form) return null;
       const out: number[][] = [];
       for (const part of text.split(' ').filter(Boolean)) {
-        const degree = numeralDegreeIndex(part);
+        // A numeral only names a chord inside a reading: 'iv' is the table's
+        // ii, and in C that's Dm whether you call the key C or Am.
+        const degree = tableIndexOf(tonality, part);
         const notes = degree < 0 ? null : chordToMidi(form.chords[degree]);
         if (!notes) return null;
         out.push(notes);
@@ -129,11 +139,11 @@ export default function NumeralsGame({
   // first — a numeral only means something against a home chord. A progression
   // establishes its own key, so it plays alone.
   const playAnswer = useCallback(
-    (text: string, key: string): Promise<number> => {
-      const chords = soundable(text, key);
+    (text: string, key: string, tonality: Tonality): Promise<number> => {
+      const chords = soundable(text, key, tonality);
       if (!chords) return Promise.resolve(0);
       return chords.length === 1
-        ? playChord(instrument, chords[0], tonicTriad(key))
+        ? playChord(instrument, chords[0], tonicTriad(tonicChord(tonality, key)))
         : playProgression(instrument, chords);
     },
     [instrument, soundable],
@@ -142,16 +152,20 @@ export default function NumeralsGame({
   // Warm this question's samples (answer + tonic) before it's answered.
   const answerText = question?.answer ?? '';
   const answerKey = state.seed?.key ?? '';
+  const answerTonality: Tonality = state.seed?.tonality ?? 'major';
   useEffect(() => {
-    if (!state.settings.playback || !answerText) return;
-    const chords = soundable(answerText, answerKey);
+    if (!state.settings.playback || !answerText || !answerKey) return;
+    const chords = soundable(answerText, answerKey, answerTonality);
     if (!chords) return;
-    const tonic = chords.length === 1 ? tonicTriad(answerKey) : null;
+    const tonic = chords.length === 1 ? tonicTriad(tonicChord(answerTonality, answerKey)) : null;
     prefetchChords(instrument, tonic ? [...chords, tonic] : chords);
-  }, [answerText, answerKey, instrument, state.settings.playback, soundable]);
+  }, [answerText, answerKey, answerTonality, instrument, state.settings.playback, soundable]);
 
   const builder = useAnswerBuilder({
     question,
+    // Name Numeral answers in the question's own reading: in a minor key the
+    // third degree key says III, not iii.
+    degrees: numerals(answerTonality),
     use7thChords: state.settings.use7thChords,
     disabled,
     onSubmit: (ascii, display) => dispatch({ type: 'SUBMIT', answer: ascii, display }),
@@ -193,7 +207,7 @@ export default function NumeralsGame({
     if (state.settings.playback) {
       // Move on only once the chord has finished — never cut it off mid-ring.
       const mine = ++playToken.current;
-      void playAnswer(state.feedback.correctAnswer, answerKey).then((seconds) => {
+      void playAnswer(state.feedback.correctAnswer, answerKey, answerTonality).then((seconds) => {
         if (!advanceAfter || playToken.current !== mine) return;
         // Nothing sounded (samples missing, or an answer we can't voice): fall
         // back to the normal pause instead of advancing the instant the empty
@@ -239,11 +253,11 @@ export default function NumeralsGame({
 
   const hearCorrect = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (state.feedback) void playAnswer(state.feedback.correctAnswer, answerKey);
+    if (state.feedback) void playAnswer(state.feedback.correctAnswer, answerKey, answerTonality);
   };
   const hearYours = (e: React.MouseEvent) => {
     e.stopPropagation();
-    void playAnswer(state.userAnswer, answerKey);
+    void playAnswer(state.userAnswer, answerKey, answerTonality);
   };
 
   const updateSettings = (s: Settings) => dispatch({ type: 'UPDATE_SETTINGS', settings: s });
@@ -263,8 +277,8 @@ export default function NumeralsGame({
 
   // Setup screen: pick the keys to train on before the drill starts.
   if (phase === 'setup') {
-    const toggleSetupKey = (k: string) =>
-      setSetupKeys((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+    const toggleSetupKey = (k: string, tonality: Tonality) =>
+      setSetupKeys((prev) => toggleChoice(prev, k, tonality));
     const toggleSetupMode = (id: number) =>
       setSetupModes((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     const start = () => {
@@ -283,11 +297,18 @@ export default function NumeralsGame({
         <div className="stage setup-stage">
           <div className="setup-head reveal" style={{ animationDelay: '.04s' }}>
             <div className="setup-title">Which keys?</div>
-            {/* Static for now; becomes a major/minor/mix selector later. */}
-            <div className="setup-mode">Major</div>
+            {/* Which readings the wheel has selected — the inner ring is the
+                major, the outer its relative minor. */}
+            <div className="setup-mode">
+              {setupKeys.major.length && setupKeys.minor.length
+                ? 'Major & minor'
+                : setupKeys.minor.length
+                  ? 'Minor'
+                  : 'Major'}
+            </div>
           </div>
           <div className="reveal" style={{ animationDelay: '.08s' }}>
-            <KeyWheel selected={setupKeys} onToggle={toggleSetupKey} />
+            <KeyWheel selection={setupKeys} onToggle={toggleSetupKey} />
           </div>
           <div className="setup-modes reveal" style={{ animationDelay: '.12s' }}>
             <div className="setup-label">Which drills?</div>
@@ -314,7 +335,7 @@ export default function NumeralsGame({
           <button
             className="bigbtn"
             onClick={start}
-            disabled={setupKeys.length === 0 || setupModes.length === 0}
+            disabled={choiceCount(setupKeys) === 0 || setupModes.length === 0}
           >
             Start
           </button>
@@ -392,23 +413,23 @@ export default function NumeralsGame({
                   {reviewEntry.correct ? (
                     <button
                       className="hear"
-                      onClick={() => void playAnswer(reviewEntry.correctAnswer, reviewEntry.key)}
+                      onClick={() => void playAnswer(reviewEntry.correctAnswer, reviewEntry.key, reviewEntry.tonality)}
                     >
                       ▶ hear it again
                     </button>
                   ) : (
                     <>
-                      {soundable(reviewEntry.userAnswer, reviewEntry.key) && (
+                      {soundable(reviewEntry.userAnswer, reviewEntry.key, reviewEntry.tonality) && (
                         <button
                           className="hear no"
-                          onClick={() => void playAnswer(reviewEntry.userAnswer, reviewEntry.key)}
+                          onClick={() => void playAnswer(reviewEntry.userAnswer, reviewEntry.key, reviewEntry.tonality)}
                         >
                           ▶ yours
                         </button>
                       )}
                       <button
                         className="hear ok"
-                        onClick={() => void playAnswer(reviewEntry.correctAnswer, reviewEntry.key)}
+                        onClick={() => void playAnswer(reviewEntry.correctAnswer, reviewEntry.key, reviewEntry.tonality)}
                       >
                         ▶ answer
                       </button>
@@ -437,7 +458,7 @@ export default function NumeralsGame({
                       <>
                         {/* Only offered when what you built is actually playable —
                             a half-finished progression isn't. */}
-                        {soundable(state.userAnswer, answerKey) && (
+                        {soundable(state.userAnswer, answerKey, answerTonality) && (
                           <button className="hear no" onClick={hearYours}>
                             ▶ yours
                           </button>
@@ -513,9 +534,16 @@ export default function NumeralsGame({
               the <b>△7</b> chip for 7th chords and the <b>eye</b> chip to hide quality (then you
               choose it).
             </p>
+            <p>
+              The key picker has two rings: a spoke's major on the inside, its relative minor
+              outside. They hold the same seven chords — only the counting start moves — so in
+              Am the table's ii is the <b>iv</b> and its V is the <b>VII</b>, which is where the
+              dominant seventh goes. Pick a spoke in both rings to be asked it both ways.
+              Transpose stays inside one ring: a progression can't change its tonality on the
+              way.
+            </p>
             <p className="info-dim">
-              Major keys only, jazz notation (A‑7, C△7, Bø7) — though Am7 / Cmaj7 / Bm7b5 are
-              accepted too.
+              Jazz notation (A‑7, C△7, Bø7) — though Am7 / Cmaj7 / Bm7b5 are accepted too.
             </p>
           </InfoModal>
         </div>

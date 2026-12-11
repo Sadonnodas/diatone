@@ -35,6 +35,7 @@ import {
   type WedgeQuestion,
   type WedgeSlot,
 } from './circleData';
+import { asSelection, hasChoice, type KeyChoice } from '../lib/keySelection';
 import { haptic, TAP, CORRECT, WRONG } from '../lib/haptics';
 import { armUnlock, releaseAudio, stopAll } from '../audio/engine';
 import { useInstrument } from '../audio/instrument';
@@ -112,11 +113,19 @@ function loadSettings(): CircleSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<CircleSettings>;
+      // Keys used to be a flat list with a separate major/minor/both switch;
+      // now each reading of a spoke is its own choice. asSelection reads the
+      // old shape through the old switch, so a saved "all twelve, minor"
+      // comes back as twelve minors rather than reverting to major.
       const merged: CircleSettings = {
         ...defaultCircleSettings,
         ...saved,
         rings: { ...defaultCircleSettings.rings, ...(saved.rings ?? {}) },
-        keys: saved.keys?.length ? saved.keys : defaultCircleSettings.keys,
+        keys: asSelection(
+          saved.keys,
+          defaultCircleSettings.keys,
+          (saved as { tonality?: string }).tonality,
+        ),
       };
       // Settings saved before the numeral guide became off-by-default carry the
       // old default, which nobody chose. Apply the new one once; a deliberate
@@ -246,7 +255,7 @@ export default function CircleGame({
   // whether it still fits.
   const questionDrill = useRef<QuestionDrill | null>(null);
   const questionPlace = useRef<WedgePlace>(settings.place);
-  const lastKey = useRef<string | undefined>(undefined);
+  const lastChoice = useRef<KeyChoice | undefined>(undefined);
   const recentProgs = useRef<string[]>([]);
   const { instrument } = useInstrument();
 
@@ -276,8 +285,8 @@ export default function CircleGame({
     questionPlace.current = settings.place;
     setQDrill(kind);
     if (kind === 'progression') {
-      const q = generateProgression(settings, Math.random, lastKey.current, recentProgs.current);
-      lastKey.current = q.key || undefined;
+      const q = generateProgression(settings, Math.random, lastChoice.current, recentProgs.current);
+      lastChoice.current = q.key ? { key: q.key, tonality: q.tonality } : undefined;
       if (q.degrees.length) {
         recentProgs.current = [...recentProgs.current, progressionSig(q.degrees)].slice(-RECENT_PROGRESSIONS);
       }
@@ -292,8 +301,8 @@ export default function CircleGame({
       setStepBadField(null);
       setProgTapped(null);
     } else if (kind === 'wedge') {
-      const q = generateWedge(settings, Math.random, lastKey.current);
-      lastKey.current = q.key || undefined;
+      const q = generateWedge(settings, Math.random, lastChoice.current);
+      lastChoice.current = q.key ? { key: q.key, tonality: q.tonality } : undefined;
       setWedge(q);
       setPlaced({});
       setWedgeMarks({});
@@ -320,14 +329,13 @@ export default function CircleGame({
     const kind = questionDrill.current;
     if (!kind || (settings.drill !== 'mix' && settings.drill !== kind)) return false;
     if (kind === 'progression') {
-      return !!prog && !prog.error && settings.keys.includes(prog.key);
+      return !!prog && !prog.error && hasChoice(settings.keys, prog.key, prog.tonality);
     }
     if (kind === 'wedge') {
       return (
         !!wedge &&
         !wedge.error &&
-        settings.keys.includes(wedge.key) &&
-        (settings.tonality === 'both' || wedge.tonality === settings.tonality) &&
+        hasChoice(settings.keys, wedge.key, wedge.tonality) &&
         questionPlace.current === settings.place &&
         (settings.style === 'mix' || settings.place === 'numerals' || wedge.style === settings.style)
       );
@@ -1055,11 +1063,13 @@ export default function CircleGame({
               separate pictures.
             </p>
             <p>
-              <b>Tonality</b> decides which chord of a key is home. Major counts from the spoke —
-              I ii iii IV V vi vii°. Minor counts from the relative minor outside it, so the same
-              seven chords read i ii° III iv v VI VII, and the wedge you're filling in is exactly
-              the same shape. The wheel draws the natural minor, so its v is minor; the major V7
-              of so many minor tunes is borrowed and sits off the wheel.
+              The <b>key picker</b> has two rings, and which one you pick from decides which
+              chord of a key is home. The inner ring counts from the spoke — I ii iii IV V vi
+              vii°. The outer one counts from the relative minor sitting outside it, so the same
+              seven chords read i ii° III iv v VI VII and the wedge you're filling in is exactly
+              the same shape. Pick a spoke in both rings to be asked it both ways. The wheel
+              draws the natural minor, so its v is minor; the major V7 of so many minor tunes is
+              borrowed and sits off the wheel.
             </p>
             <p>
               Layout settings decide how much of the wheel you're given.{' '}

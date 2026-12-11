@@ -14,6 +14,8 @@ import {
   buildQuestionFromSeed,
 } from '../lib/engine';
 import { DEFAULT_KEYS } from '../lib/chordData';
+import { selectionOf } from '../lib/keySelection';
+import type { Tonality } from '../lib/tonality';
 import { answersMatch } from '../lib/normalize';
 
 export interface Feedback {
@@ -24,6 +26,8 @@ export interface Feedback {
 export interface HistoryEntry {
   prompt: PromptObj;
   key: string;
+  /** Which reading it was asked in — the review replays it as it was. */
+  tonality: Tonality;
   mode: number;
   userAnswer: string;
   correctAnswer: string; // jazz form, matches prompt notation (§15)
@@ -42,7 +46,7 @@ export interface TrainerState {
 }
 
 export const initialSettings: Settings = {
-  selectedKeys: DEFAULT_KEYS,
+  selectedKeys: selectionOf(DEFAULT_KEYS, 'major'),
   selectedModes: [1, 4],
   use7thChords: false,
   generationMethod: 'random',
@@ -88,6 +92,7 @@ export function trainerReducer(state: TrainerState, action: Action): TrainerStat
       const entry: HistoryEntry = {
         prompt: q.prompt,
         key: q.key,
+        tonality: q.tonality,
         mode: q.mode,
         userAnswer: action.display, // jazz display form (§15)
         correctAnswer: q.answer,

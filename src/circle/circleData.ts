@@ -11,7 +11,8 @@
 // Numerals drill does.
 
 import { ALL_KEYS, chordData } from '../lib/chordData';
-import { DEGREE_KEYS } from '../lib/engine';
+import { DEGREE_KEYS } from '../lib/tonality';
+import { choices, type KeyChoice, type KeySelection } from '../lib/keySelection';
 import { rootPitchClass } from '../audio/harmony';
 import { answersMatch } from '../lib/normalize';
 import { COMMON_PATTERNS } from '../lib/patterns';
@@ -149,15 +150,8 @@ export type QuestionStyle = 'build' | 'pick';
 /** What the wedge drill hands you to place. */
 export type WedgePlace = 'chords' | 'numerals';
 
-/** Major, minor, or questions of each. The wedge and progression drills read
-    the same window either way; which chord is home decides what the other six
-    are called. The layout drill has its own ring toggles and ignores this. */
-export type TonalityChoice = Tonality | 'both';
-
 export interface CircleSettings {
   drill: Drill;
-  /** Wedge and progression drills: which reading the keys are in. */
-  tonality: TonalityChoice;
   /** Layout drill: which rings can be blanked. */
   rings: { major: boolean; minor: boolean };
   /** Layout drill: how many blanks at once, or every segment of the rings
@@ -179,8 +173,10 @@ export interface CircleSettings {
       Bumping SETTINGS_REV re-applies changed defaults once over a saved value
       that was only ever the old default. */
   rev?: number;
-  /** Wedge and progression drills: which keys come up. */
-  keys: string[];
+  /** Wedge and progression drills: which readings of which spokes come up.
+      C major and A minor are the same seven chords, so they are not the same
+      question: each is picked, and dealt, on its own. */
+  keys: KeySelection;
   autoAdvance: boolean;
   playback: boolean;
 }
@@ -188,19 +184,18 @@ export interface CircleSettings {
 export const GAP_CHOICES: (number | 'all')[] = [1, 2, 4, 'all'];
 
 /** Bump when a default changes and saved settings should follow it once. */
-export const SETTINGS_REV = 1;
+export const SETTINGS_REV = 2;
 
 export const defaultCircleSettings: CircleSettings = {
   rev: SETTINGS_REV,
   drill: 'layout',
-  tonality: 'major',
   rings: { major: true, minor: false },
   gaps: 2,
   bare: false,
   place: 'chords',
   style: 'build',
   guide: false,
-  keys: [...ALL_KEYS],
+  keys: { major: [...ALL_KEYS], minor: [] },
   autoAdvance: true,
   playback: true,
 };
@@ -308,22 +303,38 @@ export const wedgeToken = (w: WedgeSlot, place: WedgePlace): string =>
 export const wedgeAnswerMatches = (typed: string, w: WedgeSlot, place: WedgePlace): boolean =>
   answersMatch(typed, wedgeToken(w, place));
 
-/** Which reading this question is in. 'both' deals either. */
-export const pickTonality = (s: CircleSettings, rand: () => number = Math.random): Tonality =>
-  s.tonality === 'both' ? (rand() < 0.5 ? 'major' : 'minor') : s.tonality;
+/** The selected readings that name a spoke the wheel actually has. */
+export const keyPool = (s: CircleSettings): KeyChoice[] =>
+  choices(s.keys).filter((c) => ALL_KEYS.includes(c.key));
+
+/**
+ * Which reading of which key this question is in. A spoke selected in both
+ * readings is two entries, so it comes up twice as often as one selected in
+ * only one — which is what picking it twice asks for.
+ */
+export function pickChoice(
+  s: CircleSettings,
+  rand: () => number = Math.random,
+  avoid?: KeyChoice,
+): KeyChoice | null {
+  const pool = keyPool(s);
+  if (pool.length === 0) return null;
+  const fresh =
+    pool.length > 1 && avoid ? pool.filter((c) => !(c.key === avoid.key && c.tonality === avoid.tonality)) : pool;
+  const from = fresh.length ? fresh : pool;
+  return from[Math.floor(rand() * from.length)];
+}
 
 export function generateWedge(
   s: CircleSettings,
   rand: () => number = Math.random,
-  avoidKey?: string,
+  avoid?: KeyChoice,
 ): WedgeQuestion {
-  const tonality = pickTonality(s, rand);
-  const pool = s.keys.filter((k) => ALL_KEYS.includes(k));
-  if (pool.length === 0) {
-    return { key: '', keyPos: 0, tonality, slots: [], style: 'build', order: [], options: {}, error: 'Pick at least one key.' };
+  const choice = pickChoice(s, rand, avoid);
+  if (!choice) {
+    return { key: '', keyPos: 0, tonality: 'major', slots: [], style: 'build', order: [], options: {}, error: 'Pick at least one key.' };
   }
-  const fresh = pool.length > 1 ? pool.filter((k) => k !== avoidKey) : pool;
-  const key = fresh[Math.floor(rand() * fresh.length)];
+  const { key, tonality } = choice;
   const keyPos = ALL_KEYS.indexOf(key);
 
   // The same seven cells either way round — only the counting start moves, so
@@ -450,7 +461,7 @@ export function chooseDrill(
   rand: () => number = Math.random,
 ): QuestionDrill {
   if (s.drill !== 'mix') return s.drill;
-  const keysOk = s.keys.some((k) => ALL_KEYS.includes(k));
+  const keysOk = keyPool(s).length > 0;
   const ready: QuestionDrill[] = [
     ...(s.rings.major || s.rings.minor ? (['layout'] as const) : []),
     ...(keysOk ? (['wedge', 'progression'] as const) : []),
@@ -466,7 +477,7 @@ export function chooseDrill(
 /** Progressions worth knowing by shape: the ten Numerals uses, plus the short
     cadences that turn up everywhere. */
 export const KNOWN_PROGRESSIONS: string[][] = [
-  ...COMMON_PATTERNS.Major,
+  ...COMMON_PATTERNS.major,
   ['ii', 'V', 'I'],
   ['IV', 'V', 'I'],
   ['I', 'IV', 'V'],
@@ -499,38 +510,9 @@ export const KNOWN_PROGRESSIONS: string[][] = [
   ['iii', 'vi', 'ii'],
 ];
 
-/**
- * The same for a minor key. The wheel draws the natural minor, so there is no
- * major V here: the dominant is the minor v, and the chords that do the
- * pulling are the VII and the VI above it. These are the shapes that get
- * played with those.
- */
-export const MINOR_PROGRESSIONS: string[][] = [
-  ['i', 'iv', 'v'],
-  ['i', 'v', 'iv'],
-  ['iv', 'v', 'i'],
-  ['i', 'VI', 'VII'],
-  ['i', 'VII', 'VI'],
-  ['VI', 'VII', 'i'],
-  ['i', 'iv', 'VII'],
-  ['i', 'VII', 'iv'],
-  ['i', 'III', 'VII'],
-  ['i', 'ii°', 'v'],
-  ['ii°', 'v', 'i'], // the minor ii–V–i, half-diminished on top
-  ['i', 'VI', 'III', 'VII'], // the minor axis
-  ['i', 'III', 'VII', 'VI'],
-  ['i', 'VII', 'VI', 'v'],
-  ['i', 'iv', 'v', 'VII'],
-  ['i', 'iv', 'VI', 'v'],
-  ['i', 'iv', 'III', 'VII'],
-  ['i', 'VI', 'iv', 'v'],
-  ['i', 'v', 'VI', 'III'],
-  ['iv', 'VII', 'III', 'VI'], // the walk round the circle
-  ['i', 'ii°', 'v', 'VII'],
-  ['III', 'VII', 'i', 'v'],
-  ['i', 'III', 'iv', 'VI'],
-  ['VI', 'iv', 'i', 'v'],
-];
+/** The same for a minor key: its own list, since the wheel's natural minor
+    has no major V to ask for. */
+export const MINOR_PROGRESSIONS: string[][] = COMMON_PATTERNS.minor;
 
 export interface ProgressionQuestion {
   key: string;
@@ -572,10 +554,10 @@ export const RECENT_PROGRESSIONS = 24;
 export function generateProgression(
   s: CircleSettings,
   rand: () => number = Math.random,
-  avoidKey?: string,
+  avoid?: KeyChoice,
   recent: string[] = [],
 ): ProgressionQuestion {
-  const base = generateWedge({ ...s, style: 'build' }, rand, avoidKey);
+  const base = generateWedge({ ...s, style: 'build' }, rand, avoid);
   if (base.error) {
     return { key: '', keyPos: 0, tonality: base.tonality, slots: [], degrees: [], error: base.error };
   }

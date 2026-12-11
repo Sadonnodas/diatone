@@ -37,12 +37,16 @@ export const progressionToJazz = (progression: string): string =>
 // §11 — display a stored numeral with its proper 7th quality (7-chord mode).
 // Triad mode returns the numeral unchanged. The progressionToJazz pass later
 // converts maj7 → △7 and m7 → -7 for display.
+/** The one degree whose seventh is a dominant: the V counting from the major,
+    the VII counting from the minor — the same chord of the key either way. */
+const DOMINANT = ['V', 'VII'];
+
 export const display7th = (numeral: string, use7thChords: boolean): string => {
   if (!use7thChords) return numeral;
   const base = numeral.replace('°', '');
-  if (numeral.includes('°')) return base + 'ø7'; // vii° → viiø7
-  if (base === base.toUpperCase()) return base + (base === 'V' ? '7' : 'maj7'); // I→Imaj7, V→V7
-  return base + 'm7'; // ii→iim7
+  if (numeral.includes('°')) return base + 'ø7'; // vii° → viiø7, ii° → iiø7
+  if (base === base.toUpperCase()) return base + (DOMINANT.includes(base) ? '7' : 'maj7');
+  return base + 'm7'; // ii→iim7, iv→ivm7
 };
 
 // §11 — used when hideQuality is ON: strip quality, bare degree only (I…VII).

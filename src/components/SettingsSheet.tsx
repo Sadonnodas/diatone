@@ -1,16 +1,11 @@
 import type { Settings } from '../lib/engine';
-import { DEGREE_KEYS } from '../lib/engine';
+import { DEGREE_KEYS, numeralAt } from '../lib/tonality';
+import { display7th } from '../lib/jazz';
+import { toggleChoice } from '../lib/keySelection';
 import { MODES, transposeStranded } from '../lib/modes';
 import { KeyWheel } from './KeyWheel';
 import { ThemeSettingRow } from './ThemeSwitch';
 import { InstrumentRow } from './InstrumentRow';
-
-
-// §9 — degree labels relabel in 7-chord mode.
-const scaleDegreeNames = {
-  triads: ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°'],
-  sevenths: ['Imaj7', 'iim7', 'iiim7', 'IVmaj7', 'V7', 'vim7', 'viiø7'],
-};
 
 function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
   return <button className={`switch${on ? ' on' : ''}`} onClick={onClick} aria-pressed={on} />;
@@ -27,14 +22,8 @@ export function SettingsSheet({
 }) {
   const update = (partial: Partial<Settings>) => onChange({ ...settings, ...partial });
 
-  const toggleKey = (k: string) => {
-    const has = settings.selectedKeys.includes(k);
-    update({
-      selectedKeys: has
-        ? settings.selectedKeys.filter((x) => x !== k)
-        : [...settings.selectedKeys, k],
-    });
-  };
+  const toggleKey: Parameters<typeof KeyWheel>[0]['onToggle'] = (k, tonality) =>
+    update({ selectedKeys: toggleChoice(settings.selectedKeys, k, tonality) });
 
   const toggleMode = (m: number) => {
     const has = settings.selectedModes.includes(m);
@@ -55,7 +44,16 @@ export function SettingsSheet({
     update({ majorWeights });
   };
 
-  const degLabels = settings.use7thChords ? scaleDegreeNames.sevenths : scaleDegreeNames.triads;
+  // §9 — a degree is a chord of the key table, so the toggles are the same
+  // seven whichever reading is being drilled; with minors selected each one
+  // carries both of its names. 7-chord mode relabels them all.
+  const bothNames = settings.selectedKeys.minor.length > 0;
+  const degLabel = (i: number) => {
+    const major = display7th(numeralAt('major', i), settings.use7thChords);
+    if (!bothNames) return major;
+    return `${major} · ${display7th(numeralAt('minor', i), settings.use7thChords)}`;
+  };
+  const degLabels = DEGREE_KEYS.map((_, i) => degLabel(i));
 
   return (
     <>
@@ -73,7 +71,7 @@ export function SettingsSheet({
           {/* Keys — circle of fifths */}
           <div>
             <div className="group-label">Keys — circle of fifths</div>
-            <KeyWheel selected={settings.selectedKeys} onToggle={toggleKey} />
+            <KeyWheel selection={settings.selectedKeys} onToggle={toggleKey} />
           </div>
 
           {/* Modes */}

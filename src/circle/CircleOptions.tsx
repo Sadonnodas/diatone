@@ -1,11 +1,16 @@
-import { GAP_CHOICES, type CircleSettings, type TonalityChoice } from './circleData';
-import { ALL_KEYS, chordData } from '../lib/chordData';
+import { GAP_CHOICES, type CircleSettings } from './circleData';
+import { ALL_KEYS } from '../lib/chordData';
 import { KeyWheel } from '../components/KeyWheel';
-import { prettyChord } from './CircleWheel';
+import { choiceCount, emptySelection, toggleChoice, type KeySelection } from '../lib/keySelection';
 
-/** The spoke, named as a minor key: C → Am. Its own table's sixth. */
-const relativeMinorOf = (key: string): string =>
-  prettyChord(chordData[key]?.triads.chords[5] ?? key);
+/** The one-tap selections under the wheel. 'All 24' is both readings of all
+    twelve spokes — the whole wheel, counted both ways. */
+const BULK: { label: string; of: () => KeySelection }[] = [
+  { label: 'Majors', of: () => ({ major: [...ALL_KEYS], minor: [] }) },
+  { label: 'Minors', of: () => ({ major: [], minor: [...ALL_KEYS] }) },
+  { label: 'All 24', of: () => ({ major: [...ALL_KEYS], minor: [...ALL_KEYS] }) },
+  { label: 'None', of: emptySelection },
+];
 
 function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
   return <button className={`switch${on ? ' on' : ''}`} onClick={onClick} aria-pressed={on} />;
@@ -14,7 +19,7 @@ function Switch({ on, onClick }: { on: boolean; onClick: () => void }) {
 /** Can a drill actually be generated from these settings? */
 export const circleReady = (s: CircleSettings): boolean => {
   const layoutOk = s.rings.major || s.rings.minor;
-  const wedgeOk = s.keys.length > 0;
+  const wedgeOk = choiceCount(s.keys) > 0;
   if (s.drill === 'wedge' || s.drill === 'progression') return wedgeOk;
   if (s.drill === 'layout') return layoutOk;
   return layoutOk || wedgeOk; // a mix plays whichever it can
@@ -38,12 +43,8 @@ export function CircleOptions({
   const showWedge = drill === 'wedge' || drill === 'mix';
   const usesKeys = drill !== 'layout';
 
-  const toggleKey = (k: string) =>
-    update({
-      keys: settings.keys.includes(k)
-        ? settings.keys.filter((x) => x !== k)
-        : [...settings.keys, k],
-    });
+  const toggleKey: Parameters<typeof KeyWheel>[0]['onToggle'] = (k, tonality) =>
+    update({ keys: toggleChoice(settings.keys, k, tonality) });
 
   return (
     <>
@@ -207,52 +208,23 @@ export function CircleOptions({
           )}
 
           {/* The same spokes, counted from a different chord. Nothing about
-              the wheel changes — C major and A minor share a window — so this
-              only decides which chord is home and what the other six are
-              called. */}
+              the wheel changes — C major and A minor share a window — so the
+              ring you pick only decides which chord is home and what the
+              other six are called. */}
           <div>
-            <div className="group-label">Tonality</div>
-            <div className="seg">
-              {(['major', 'minor', 'both'] as TonalityChoice[]).map((t) => (
-                <button
-                  key={t}
-                  className={settings.tonality === t ? 'on' : ''}
-                  onClick={() => update({ tonality: t })}
-                >
-                  {t === 'both' ? 'Both' : t === 'major' ? 'Major' : 'Minor'}
+            <div className="group-label">Keys</div>
+            <KeyWheel selection={settings.keys} onToggle={toggleKey} />
+            <div className="chiprow" style={{ marginTop: 10, justifyContent: 'center' }}>
+              {BULK.map((b) => (
+                <button key={b.label} className="tog" onClick={() => update({ keys: b.of() })}>
+                  {b.label}
                 </button>
               ))}
             </div>
             <div className="desc" style={{ marginTop: 8 }}>
-              {settings.tonality === 'major'
-                ? 'The spoke’s own key: I ii iii IV V vi vii°.'
-                : settings.tonality === 'minor'
-                  ? 'The relative minor of each spoke — the same seven chords, counted from the sixth: i ii° III iv v VI VII. The wheel draws the natural minor, so the v is minor.'
-                  : 'Both readings, dealt at random. The wedge looks the same; what the slots are called is the question.'}
-            </div>
-          </div>
-
-          <div>
-            <div className="group-label">Keys</div>
-            <KeyWheel
-              selected={settings.keys}
-              onToggle={toggleKey}
-              label={settings.tonality === 'minor' ? relativeMinorOf : undefined}
-            />
-            <div className="chiprow" style={{ marginTop: 10, justifyContent: 'center' }}>
-              <button className="tog" onClick={() => update({ keys: [...ALL_KEYS] })}>
-                All 12
-              </button>
-              <button className="tog" onClick={() => update({ keys: [] })}>
-                None
-              </button>
-            </div>
-            <div className="desc" style={{ marginTop: 8 }}>
-              {settings.keys.length === 0
+              {choiceCount(settings.keys) === 0
                 ? 'Pick at least one key.'
-                : settings.tonality === 'major'
-                  ? 'Pick one to grind a single key, or all twelve once the shape transfers.'
-                  : 'Pick one to grind a single key, or all twelve once the shape transfers. A spoke is one place on the wheel: picking it takes the major and the relative minor together.'}
+                : 'Inner ring: the spoke’s own major key — I ii iii IV V vi vii°. Outer ring: its relative minor, the same seven chords counted from the sixth — i ii° III iv v VI VII, and the wheel draws the natural minor, so the v is minor. Pick a spoke in both rings to be asked it both ways.'}
             </div>
           </div>
         </>

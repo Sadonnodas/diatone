@@ -16,7 +16,7 @@ import {
   generateProgression,
   KNOWN_PROGRESSIONS,
   MINOR_PROGRESSIONS,
-  pickTonality,
+  pickChoice,
   DISTINCT_PROGRESSIONS,
   progressionSig,
   RECENT_PROGRESSIONS,
@@ -33,14 +33,36 @@ import {
 } from './circleData';
 import { ALL_KEYS, chordData } from '../lib/chordData';
 import { rootPitchClass } from '../audio/harmony';
-import { DEGREE_KEYS } from '../lib/engine';
+import { DEGREE_KEYS, type Tonality } from '../lib/tonality';
+import type { KeySelection } from '../lib/keySelection';
 import { cells, numerals } from './tonality';
 
-const settings = (over: Partial<CircleSettings> = {}): CircleSettings => ({
-  ...defaultCircleSettings,
-  ...over,
-  rings: { ...defaultCircleSettings.rings, ...(over.rings ?? {}) },
-});
+/** Tests name keys the short way — `keys: ['F#']`, `tonality: 'minor'` — and
+    this turns that into the two-ring selection the settings actually hold. */
+type Over = Partial<Omit<CircleSettings, 'keys'>> & {
+  keys?: string[] | KeySelection;
+  tonality?: Tonality | 'both';
+};
+
+const spread = (names: string[], tonality: Over['tonality']): KeySelection =>
+  tonality === 'minor'
+    ? { major: [], minor: names }
+    : tonality === 'both'
+      ? { major: names, minor: names }
+      : { major: names, minor: [] };
+
+const settings = (over: Over = {}): CircleSettings => {
+  const { keys, tonality, ...rest } = over;
+  const selection = Array.isArray(keys)
+    ? spread(keys, tonality)
+    : (keys ?? (tonality ? spread([...ALL_KEYS], tonality) : defaultCircleSettings.keys));
+  return {
+    ...defaultCircleSettings,
+    ...rest,
+    keys: selection,
+    rings: { ...defaultCircleSettings.rings, ...(over.rings ?? {}) },
+  };
+};
 
 // Deterministic "random" so a generated question can be asserted on.
 const seeded = (seed: number) => () => {
@@ -284,9 +306,9 @@ describe('generateWedge', () => {
     const q = generateWedge(settings({ drill: 'wedge', keys: ['G'] }), seeded(4));
     expect(q.key).toBe('G');
     const two = settings({ drill: 'wedge', keys: ['G', 'D'] });
-    expect(generateWedge(two, seeded(4), 'G').key).toBe('D');
+    expect(generateWedge(two, seeded(4), { key: 'G', tonality: 'major' }).key).toBe('D');
     // With only one key to choose from, repeating it is the only option.
-    expect(generateWedge(settings({ drill: 'wedge', keys: ['G'] }), seeded(4), 'G').key).toBe('G');
+    expect(generateWedge(settings({ drill: 'wedge', keys: ['G'] }), seeded(4), { key: 'G', tonality: 'major' }).key).toBe('G');
   });
 
   it('says so when no key is picked', () => {
@@ -478,7 +500,7 @@ describe('generateProgression', () => {
 });
 
 describe('the same drills in a minor key', () => {
-  const minor = (over: Partial<CircleSettings> = {}) =>
+  const minor = (over: Over = {}) =>
     settings({ drill: 'wedge', tonality: 'minor', style: 'build', ...over });
 
   it('deals the reading the settings ask for', () => {
@@ -486,7 +508,7 @@ describe('the same drills in a minor key', () => {
     expect(generateWedge(settings({ tonality: 'major' }), seeded(1)).tonality).toBe('major');
     // 'both' deals each of them; over a run of seeds, neither is missing.
     const dealt = new Set(
-      Array.from({ length: 24 }, (_, i) => pickTonality(settings({ tonality: 'both' }), seeded(i + 1))),
+      Array.from({ length: 24 }, (_, i) => pickChoice(settings({ tonality: 'both' }), seeded(i + 1))?.tonality),
     );
     expect(dealt).toEqual(new Set(['major', 'minor']));
   });
